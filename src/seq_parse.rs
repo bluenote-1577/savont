@@ -4,10 +4,33 @@ use crate::utils::*;
 use crossbeam_channel::bounded;
 use fastbloom::BloomFilter;
 use fxhash::FxHashMap;
+use needletail::errors::ParseErrorKind;
+use needletail::FastxReader;
 use std::io::BufReader;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::thread;
+
+/// Opens a FASTA/FASTQ input (plain or compressed). A file with no reads, including an
+/// empty gzip, is returned as `None` so callers can skip it; needletail reports those as
+/// an error. Any other problem is fatal with a clear message, instead of a panic in a
+/// reader thread that would silently drop the remaining input files.
+pub fn open_reads(path: impl AsRef<Path>) -> Option<Box<dyn FastxReader>> {
+    let path = path.as_ref();
+    let file = std::fs::File::open(path).unwrap_or_else(|e| {
+        log::error!("Could not open input file {}: {}. Exiting.", path.display(), e);
+        std::process::exit(1);
+    });
+    match needletail::parse_fastx_reader(BufReader::new(file)) {
+        Ok(reader) => Some(reader),
+        Err(e) if matches!(e.kind, ParseErrorKind::EmptyFile) => None,
+        Err(e) => {
+            log::error!("Could not read input file {}: {}. Exiting.", path.display(), e);
+            std::process::exit(1);
+        }
+    }
+}
 
 pub fn read_to_split_kmers(
     k: usize,
@@ -143,8 +166,9 @@ fn first_iteration(
         //A: Get k-mers
         thread::spawn(move || {
             for fq_file in fq_files {
-                let bufreader = BufReader::new(std::fs::File::open(fq_file).expect("valid path"));
-                let mut reader = needletail::parse_fastx_reader(bufreader).expect("valid path");
+                let Some(mut reader) = open_reads(&fq_file) else {
+                    continue; // no reads
+                };
                 while let Some(record) = reader.next() {
                     let rec = record.expect("Error reading record");
                     let rec_id_string = std::str::from_utf8(rec.id()).unwrap();
@@ -402,8 +426,9 @@ fn second_iteration(
         let mut rc_reads: usize = 0;
         let mut total_reads: usize = 0;
         for fq_file in fq_files {
-            let bufreader = BufReader::new(std::fs::File::open(fq_file).expect("valid path"));
-            let mut reader = needletail::parse_fastx_reader(bufreader).expect("valid path");
+            let Some(mut reader) = open_reads(&fq_file) else {
+                continue; // no reads
+            };
             while let Some(record) = reader.next() {
                 let rec = record.expect("Error reading record");
                 let rec_id_string = std::str::from_utf8(rec.id()).unwrap();

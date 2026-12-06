@@ -1119,3 +1119,64 @@ fn test_asv_outputs_are_deterministic_across_runs_and_threads() {
         }
     }
 }
+
+/// ASV sequence -> per-sample counts, read from an `asv --pooled-samples` output directory.
+/// Keyed by sequence because pooled ASV names encode the per-sample depths.
+fn pooled_counts_by_sequence(dir: &Path) -> (Vec<String>, std::collections::HashMap<String, Vec<String>>) {
+    let fasta = fs::read_to_string(dir.join("final_asvs.fasta")).unwrap();
+    let mut seqs = std::collections::HashMap::new();
+    let mut name = String::new();
+    for line in fasta.lines() {
+        if let Some(header) = line.strip_prefix('>') {
+            name = header.split_whitespace().next().unwrap().to_string();
+        } else {
+            seqs.entry(name.clone()).or_insert_with(String::new).push_str(line);
+        }
+    }
+    let table = fs::read_to_string(dir.join("feature-table.tsv")).unwrap();
+    let mut lines = table.lines();
+    let header: Vec<String> = lines.next().unwrap().split('\t').skip(1).map(String::from).collect();
+    let counts = lines
+        .map(|line| {
+            let mut fields = line.split('\t');
+            let id = fields.next().unwrap();
+            (seqs[id].clone(), fields.map(String::from).collect())
+        })
+        .collect();
+    (header, counts)
+}
+
+/// A pooled sample with no reads (e.g. removed entirely by upstream QC) used to crash the run
+/// or silently drop the following files from k-mer counting (issue #25). It must leave the
+/// other samples' results unchanged and show up as an all-zero column.
+#[test]
+fn test_pooled_samples_with_empty_input() {
+    let ref_dir = TempDir::new().unwrap();
+    let work = TempDir::new().unwrap();
+    let empty = work.path().join("empty_sample.fq");
+    fs::write(&empty, b"").unwrap();
+    let out = work.path().join("out");
+
+    let run = |out: &Path, inputs: &[&str]| {
+        let mut args = vec!["asv", "--pooled-samples"];
+        args.extend_from_slice(inputs);
+        args.extend_from_slice(&["-o", out.to_str().unwrap(), "-t", "4", "--min-cluster-size", "5"]);
+        Command::cargo_bin("savont").unwrap().args(&args).assert().success();
+    };
+    run(ref_dir.path(), &[READS_FQ, READS_FQ_2]);
+    run(&out, &[READS_FQ, empty.to_str().unwrap(), READS_FQ_2]);
+
+    let (ref_header, ref_counts) = pooled_counts_by_sequence(ref_dir.path());
+    let (header, counts) = pooled_counts_by_sequence(&out);
+    assert_eq!(header.len(), 3, "empty sample missing from the feature table: {:?}", header);
+    assert_eq!(header[1], "empty_sample");
+    assert_eq!(header[0], ref_header[0]);
+    assert_eq!(header[2], ref_header[1]);
+    assert!(!ref_counts.is_empty());
+    assert_eq!(counts.len(), ref_counts.len(), "different number of ASVs");
+    for (seq, row) in &counts {
+        assert_eq!(row[1], "0", "empty sample has nonzero counts");
+        let expected = ref_counts.get(seq).expect("ASV not found without the empty sample");
+        assert_eq!(&vec![row[0].clone(), row[2].clone()], expected, "counts changed");
+    }
+}

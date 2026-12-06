@@ -586,6 +586,27 @@ fn initialize_setup_cluster(args: &mut cli::ClusterArgs, cli_args: &cli::Cli) ->
         std::process::exit(1);
     }
 
+    // Inputs with no reads, e.g. a sample that upstream QC removed entirely. In pooled mode
+    // they stay in the outputs as samples with zero counts.
+    if args.input_files != [MAGIC_EXIST_STRING] {
+        let empty: Vec<&String> = args
+            .input_files
+            .iter()
+            .filter(|file| seq_parse::open_reads(file).is_none())
+            .collect();
+        if empty.len() == args.input_files.len() {
+            log::error!("None of the input files contain reads. Exiting.");
+            std::process::exit(1);
+        }
+        for file in empty {
+            if args.pooled_samples {
+                log::warn!("Input file {} contains no reads; its sample will have zero counts.", file);
+            } else {
+                log::warn!("Input file {} contains no reads; skipping it.", file);
+            }
+        }
+    }
+
     // Preset matching
     if args.rrna_operon {
         log::info!("=== PRESET: Using rRNA operon preset. Adjusting parameters... ===");
@@ -680,7 +701,16 @@ fn get_twin_reads_from_kmer_info(
         .iter()
         .filter(|tr| tr.snpmer_count() == 0)
         .count();
-    let fraction_without = num_reads_without_snpmers as f64 / twin_reads_raw.len() as f64;
+    if twin_reads_raw.is_empty() {
+        log::warn!(
+            "No reads passed length and quality filtering (--min-read-length {}, --max-read-length {}, --quality-value-cutoff {}); no ASVs will be produced.",
+            args.min_read_length,
+            args.max_read_length,
+            args.quality_value_cutoff
+        );
+    }
+    let fraction_without =
+        num_reads_without_snpmers as f64 / twin_reads_raw.len().max(1) as f64;
     log::info!(
         "Total reads: {}, Reads without SNPmers: {} ({:.2}%)",
         twin_reads_raw.len(),

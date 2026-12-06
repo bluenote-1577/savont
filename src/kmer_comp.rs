@@ -2,6 +2,7 @@ use crate::cli::ClusterArgs as Cli;
 use crate::constants::MAX_KMER_COUNT_IN_READ;
 use crate::constants::USE_SOLID_KMERS;
 use crate::seeding;
+use crate::seq_parse;
 use crate::types::*;
 use crate::utils;
 use fishers_exact::fishers_exact;
@@ -52,7 +53,9 @@ pub fn twin_reads_from_fasta(
     }
 
     let mut twin_reads = Vec::new();
-    let mut reader = needletail::parse_fastx_file(fasta_path).expect("valid FASTA path");
+    let Some(mut reader) = seq_parse::open_reads(fasta_path) else {
+        return twin_reads; // no sequences
+    };
 
     while let Some(record) = reader.next() {
         let rec = record.expect("Error reading record");
@@ -126,7 +129,9 @@ pub fn twin_reads_from_snpmers(
         let fastq_file_clone = fastq_file.clone();
 
         thread::spawn(move || {
-            let mut reader = needletail::parse_fastx_file(fastq_file).expect("valid path");
+            let Some(mut reader) = seq_parse::open_reads(&fastq_file) else {
+                return; // no reads; reported at startup
+            };
             let mut number_reads = 0;
             let mut number_reads_removed = 0;
             while let Some(record) = reader.next() {

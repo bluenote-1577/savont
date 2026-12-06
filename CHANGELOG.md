@@ -2,6 +2,11 @@
 
 All notable changes to savont will be documented in this file.
 
+## [0.9.1] - 2026-12-06
+
+- Fixed `--pooled-samples` when an input file has no reads (e.g. a sample removed by QC): savont exited if it was the first file, and otherwise ignored the files after it when counting k-mers. Empty samples are now reported with a warning and zero counts. Reported in https://github.com/bluenote-1577/savont/issues/25.
+- Warns when no reads pass length/quality filtering, instead of silently finishing with no ASVs.
+
 ## [0.9.0] - 2026-11-20
 
 **Big performance improvements**. 

@@ -2938,7 +2938,7 @@ pub fn compute_per_sample_depths(
             .filter(|&r| twin_reads[r].file_idx == sample_k_u32)
             .collect();
         if reads.is_empty() {
-            log::info!("Sample {}: no reads found", sample_k);
+            log::warn!("Sample {}: no reads passed filtering; its counts are zero", sample_k);
             continue;
         }
 
